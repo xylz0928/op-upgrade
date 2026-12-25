@@ -857,7 +857,13 @@ async function renderRuns() {
           <h2>${esc(t("run.detail"))}</h2>
           <div id="run-detail"><div class="empty">${esc(t("common.empty"))}</div></div>
         </div>
-      </div>`;
+      </div>
+      <div class="card"><h2>${esc(t("run.build_activity"))}</h2>
+        <div id="build-activity" style="max-height:360px;overflow:auto"></div></div>`;
+    const activity = $("#build-activity");
+    api("/api/logs?source=build&source=scheduler&source=watcher&limit=100").then(data => {
+      activity.innerHTML = (data.events || []).map(evLine).join("") || esc(t("common.empty"));
+    }).catch(e => { activity.textContent = t("err.load", { e: e.message }); });
     document.querySelectorAll("[data-run]").forEach((el) => {
       el.onclick = () => loadRunDetail(el.dataset.run);
     });

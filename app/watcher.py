@@ -88,6 +88,8 @@ def tick(store, event_log, run_manager, secrets) -> list:
                           code="watch_err", src_id=src.get("id"))
             continue
         if not fp:
+            event_log.log("warn", "watcher", f"{src.get('id')} 未取得版本指纹",
+                          code="watch_empty", src_id=src.get("id"))
             continue
         seen = b.get("last_seen_fingerprint")
         if not seen:
@@ -97,6 +99,8 @@ def tick(store, event_log, run_manager, secrets) -> list:
                           code="watch_base", src_id=src.get("id"))
             continue
         if fp == seen:
+            event_log.log("info", "watcher", f"{src.get('id')} 已检查，版本未变化",
+                          code="watch_same", src_id=src.get("id"), interval_s=eff)
             continue
         b["last_seen_fingerprint"] = fp
         store.save()

@@ -459,7 +459,8 @@ async def api_logs(request: Request) -> JSONResponse:
         limit_i = int(limit)
     except ValueError:
         limit_i = 200
-    return JSONResponse({"events": event_log.query(limit=limit_i, q=q, level=level)})
+    sources = request.query_params.getlist("source")
+    return JSONResponse({"events": event_log.query(limit=limit_i, q=q, level=level, sources=sources)})
 
 
 # ---------------- 凭据库（M3） ----------------

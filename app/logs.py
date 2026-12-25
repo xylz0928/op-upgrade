@@ -67,7 +67,7 @@ class EventLog:
             pass
 
     # ---------- 查询（M1 运行 Tab 只读视图） ----------
-    def query(self, limit: int = 200, q: str = "", level: str = "") -> list:
+    def query(self, limit: int = 200, q: str = "", level: str = "", sources=()) -> list:
         limit = max(1, min(int(limit or 200), 1000))
         try:
             if not os.path.exists(self.path):
@@ -87,7 +87,10 @@ class EventLog:
             if ql and ql not in ln.lower():
                 continue
             try:
-                out.append(json.loads(ln))
+                event = json.loads(ln)
+                if sources and event.get("source") not in sources:
+                    continue
+                out.append(event)
             except ValueError:
                 continue
             if len(out) >= limit:
