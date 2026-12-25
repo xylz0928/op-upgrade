@@ -1,0 +1,170 @@
+{
+ "settings": {
+  "lang": "auto",
+  "theme": "auto",
+  "default_key": "/keys/id_rsa"
+ },
+ "pve_hosts": [
+  {
+   "id": "pve1",
+   "host": "192.0.2.10",
+   "port": 22
+  }
+ ],
+ "firmware_sources": [
+  {
+   "id": "x86_Official",
+   "name": "OpenWrt x86 EFI",
+   "artifact": "openwrt-x86-64-generic-squashfs-combined-efi.img.gz",
+   "src_dir": "/firmware-src/x86_64/x86_Official",
+   "publish_to": "/webroot/x86_64/x86_Official/OpenWrt-x64.img.gz",
+   "date_file": "/webroot/x86_64/x86_Official/build_date.txt",
+   "verify": "sha256sums",
+   "fetch": [
+    {
+     "type": "local_publish",
+     "file": "/webroot/x86_64/x86_Official/OpenWrt-x64.img.gz",
+     "date_file": "/webroot/x86_64/x86_Official/build_date.txt"
+    },
+    {
+     "type": "http_mirror",
+     "url": "https://mirror.example.com/files/OpenWrt-x64.img.gz",
+     "date_file": "https://mirror.example.com/files/build_date_openwrt.txt",
+     "deliver": "device"
+    },
+    {
+     "type": "github_release",
+     "repo": "owner/your-openwrt-ci",
+     "tag_glob": "OP_x86_Official_R*",
+     "asset": "openwrt-x86-64-generic-squashfs-combined-efi.img.gz",
+     "deliver": "device"
+    }
+   ],
+   "build": null,
+   "version": {
+    "field": "DISTRIB_RELEASE",
+    "patterns": [
+     "R(\\d{4}-\\d{2}-\\d{2})"
+    ],
+    "family_regex": "OpenWrt",
+    "family_field": "DISTRIB_DESCRIPTION"
+   }
+  },
+  {
+   "id": "x86_LEDE",
+   "name": "LEDE x86 EFI",
+   "artifact": "openwrt-x86-64-generic-squashfs-combined-efi.img.gz",
+   "src_dir": "/firmware-src/x86_64/x86_LEDE",
+   "publish_to": "/webroot/x86_64/x86_LEDE/LEDE-x64.img.gz",
+   "date_file": "/webroot/x86_64/x86_LEDE/build_date.txt",
+   "verify": "sha256sums",
+   "version": {
+    "field": "DISTRIB_REVISION",
+    "patterns": [
+     "R(\\d{4}-\\d{2}-\\d{2})",
+     "R(\\d{2})\\.(\\d{2})\\.(\\d{2})"
+    ],
+    "family_regex": "LEDE",
+    "family_field": "DISTRIB_DESCRIPTION"
+   },
+   "fetch": [
+    {
+     "type": "local_publish"
+    },
+    {
+     "type": "github_release",
+     "repo": "owner/your-openwrt-ci",
+     "tag_glob": "OP_x86_LEDE_R*",
+     "asset": "openwrt-x86-64-generic-squashfs-combined-efi.img.gz",
+     "deliver": "engine"
+    }
+   ],
+   "build": null
+  }
+ ],
+ "devices": [
+  {
+   "id": "gw-a",
+   "name": "GW-A",
+   "kind": "vm",
+   "role": "primary",
+   "order": 1,
+   "group": "main",
+   "entry": [
+    {
+     "type": "ssh_lan",
+     "host": "192.0.2.20",
+     "port": 22
+    },
+    {
+     "type": "pve_agent",
+     "host_ref": "pve1",
+     "vmid": "1001"
+    }
+   ],
+   "firmware": "x86_Official",
+   "verify": {
+    "strategy": "build_date",
+    "parse": "distrib"
+   },
+   "hooks": {
+    "pre_upgrade": []
+   },
+   "wait": {
+    "shutdown": 120,
+    "reboot": 300,
+    "settle_ok": 60,
+    "settle_fail": 120
+   },
+   "flags": [
+    "require_confirm"
+   ]
+  },
+  {
+   "id": "ap-b",
+   "name": "AP-B",
+   "kind": "bare",
+   "role": "normal",
+   "group": "main",
+   "entry": [
+    {
+     "type": "ssh_lan",
+     "host": "192.0.2.30",
+     "port": 22
+    }
+   ],
+   "firmware": "x86_Official",
+   "verify": {
+    "strategy": "build_date",
+    "parse": "distrib"
+   },
+   "wait": {
+    "shutdown": 120,
+    "reboot": 300
+   },
+   "flags": []
+  }
+ ],
+ "snapshot_policy": {
+  "marker": "Updater-",
+  "legacy_markers": [],
+  "name_template": "Updater-{yymmdd}{nn}",
+  "keep_max": 3,
+  "auto_clean": "after_success",
+  "delete_order": "new_first"
+ },
+ "plan": {
+  "publish": "",
+  "snapshot": "",
+  "upgrade": "",
+  "upgrade_primary": "",
+  "snapshot_clean": ""
+ },
+ "notify": {
+  "channel": "none",
+  "mode": "fail_only",
+  "email": {},
+  "dingtalk": {},
+  "notify_lang": "zh-CN"
+ }
+}

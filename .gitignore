@@ -1,0 +1,10 @@
+# 本地开发与部署产物（真实环境配置不入库）
+.deploy/
+.data/
+reference/
+__pycache__/
+*.pyc
+local.env
+.pylibs/
+.pwlocal/
+DESIGN.md

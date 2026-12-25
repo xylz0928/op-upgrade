@@ -1,0 +1,35 @@
+# op-upgrade — 容器部署 compose
+# 网络：可选加入既有反代网络（按需启用）；端口默认只绑回环，按需放开。
+# 数据与配置：宿主目录 bind → /data（config.json + 事件 JSONL 落这里），
+#   路径与端口用 OPU_HOST_DATA / OPU_PORT 覆盖，默认 ./data 与 18099。
+services:
+  op-upgrade:
+    image: op-upgrade:${OPUPGRADE_TAG:-local-dev}
+    container_name: op-upgrade
+    restart: unless-stopped
+    labels:
+      com.op-upgrade.milestone: "1.4.4" # 里程碑标记（改此值可强制栈重建）
+    ports:
+      - "127.0.0.1:${OPU_PORT:-18099}:8080"
+    volumes:
+      - ${OPU_HOST_DATA:-./data}:/data
+      - agent-ssh:/keys:ro
+    networks:
+      - default
+      # - webs          # 按需接入反代网络（与上方注释放开配套）
+    healthcheck:
+      # 探针零副作用：/api/health 静态应答，不探测任何设备
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/health"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+# 按需取消注释以接入既有反代网络：
+# networks:
+#   webs:
+#     external: true
+
+volumes:
+  agent-ssh:
+    external: true

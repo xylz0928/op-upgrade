@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>op-upgrade</title>
+<link rel="icon" type="image/svg+xml" href="/static/logo.svg?v=__VERSION__">
+<link rel="stylesheet" href="/static/style.css?v=__BV__">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <img class="logo" src="/static/logo.svg?v=__VERSION__" width="28" height="28" alt="">
+    <div class="brand-text">
+      <div class="brand-name">op-upgrade</div>
+      <div class="brand-sub"><span id="brand-desc"></span><span class="ver" id="ver-badge"></span></div>
+    </div>
+  </div>
+  <div class="topbar-right">
+    <span class="badge info plain" id="lastcol-flag" hidden></span>
+    <button id="btn-refresh" class="btn"></button>
+    <button id="langBtn" class="btn ghost iconbtn" title="language"></button>
+    <button id="themeBtn" class="btn ghost iconbtn" title="theme"></button>
+  </div>
+</header>
+
+<nav class="tabs" id="tabs"></nav>
+
+<main id="main">
+  <div class="loading" id="boot-loading"></div>
+</main>
+
+
+<div class="drawer-mask" id="drawer-mask" hidden></div>
+<aside class="drawer" id="drawer" hidden>
+  <div class="drawer-head">
+    <h3 id="drawer-title"></h3>
+    <button class="btn sm ghost" id="dv-edit" hidden></button>
+    <button class="btn ghost" id="drawer-close">×</button>
+  </div>
+  <div class="drawer-body" id="drawer-body"></div>
+</aside>
+
+<div class="modal" id="modal-mask" hidden></div>
+<div class="modal-box-wrap" id="confirm-modal" hidden>
+  <div class="modal-box">
+    <h3 id="cfm-title"></h3>
+    <div id="cfm-body" class="cfm-body"></div>
+    <div class="modal-actions">
+      <button class="btn ghost" id="cfm-cancel"></button>
+      <button class="btn" id="cfm-ok"></button>
+    </div>
+  </div>
+</div>
+<div class="modal-box-wrap" id="import-modal" hidden>
+  <div class="modal-box wide">
+    <h3 id="imp-title"></h3>
+    <div class="imp-controls">
+      <select id="imp-host" class="ctl"></select>
+      <button class="btn sm ghost" id="imp-load"></button>
+      <button class="btn sm ghost" id="imp-editpve"></button>
+    </div>
+    <div class="imp-controls" style="margin-top:6px">
+      <select class="ctl" id="imp-firmware" style="min-width:170px"></select>
+    </div>
+    <div class="imp-controls" style="margin-top:6px">
+      <input class="ctl" id="imp-newname" style="min-width:110px">
+      <input class="ctl" id="imp-newhost" style="min-width:150px">
+      <input class="ctl" id="imp-newport" placeholder="22" value="22" style="min-width:64px">
+      <select class="ctl" id="imp-newkey" style="min-width:150px"></select>
+      <button class="btn sm ghost" id="imp-addpve"></button>
+      <button class="btn sm ghost" id="imp-delpve" hidden
+              style="color:var(--error-color-high)"></button>
+    </div>
+    <div id="imp-list" class="imp-list"></div>
+    <div class="modal-actions">
+      <button class="btn ghost" id="imp-cancel"></button>
+      <button class="btn" id="imp-ok"></button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+
+<script src="/static/app.js?v=__BV__"></script>
+</body>
+</html>
