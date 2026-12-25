@@ -153,15 +153,31 @@ class CloudBuildMonitor:
 
     def _work(self, force):
         try:
-            for sid, b in self._sources().items():
-                self._poll(sid, b, force)
+            sources = self._sources()
+            now = time.time()
+            # 在任何活动运行到期的同一轮，顺带发现其他工作流的新运行。
+            # 先计算再查询，避免源顺序和本轮状态更新影响发现范围。
+            with self.lock:
+                sweep = any(self._active_due(sid, b, now) for sid, b in sources.items())
+            for sid, b in sources.items():
+                self._poll(sid, b, force, sweep=sweep)
         except Exception as exc:
             self._warn(f'云编译轮询异常：{type(exc).__name__}')
         finally:
             with self.lock:
                 self._checking = False
 
-    def _poll(self, sid, b, force):
+    def _active_due(self, sid, b, now):
+        scope = _scope(b)
+        clock = self._clock(sid, scope)
+        if now < clock.get('retry_after', 0):
+            return False
+        active = [r for r in self.rows if r['src_id'] == sid and r['_scope'] == scope and not _done(r)]
+        return bool(active) and (not clock.get('last') or any(
+            interval is not None and now - clock['last'] >= interval
+            for interval in (_interval(now - _epoch(r['started_at'])) for r in active)))
+
+    def _poll(self, sid, b, force, sweep=False):
         now, scope = time.time(), _scope(b)
         with self.lock:
             clock = self._clock(sid, scope)
@@ -175,9 +191,11 @@ class CloudBuildMonitor:
             # 首次检查必须识别运行：迁移自旧版本时可能正处于静默段，若直接
             # 按已运行时间节流，就不知道真实 Run ID/状态，重启恢复失效。
             initial = not clock.get('last')
-            if not force and not initial and (
-                    not eligible or now-clock['last'] < min(eligible) or now < clock.get('retry_after',0)):
-                return
+            if not force:
+                if now < clock.get('retry_after', 0):
+                    return
+                if not sweep and not initial and (not eligible or now-clock['last'] < min(eligible)):
+                    return
             clock['last'] = now
             known_ids = {r['run_id'] for r in active if r['run_id']}
             self._save()

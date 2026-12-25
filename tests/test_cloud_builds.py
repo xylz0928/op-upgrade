@@ -26,6 +26,31 @@ class Store:
 
 
 class CloudBuildTest(unittest.TestCase):
+    def test_cross_source_discovery_and_backoff(self):
+        from app.cloud_builds import _scope
+        now = 1800000000
+        other = {'id': 'lede', 'build': {'repo': 'owner/firmware', 'workflow': 'lede.yml', 'ref': 'main'}}
+        self.store.sources.insert(0, other)
+        self.monitor.dispatched('router', stamp(now - 600), run_id=1)
+        for src in self.store.sources:
+            self.monitor._clock(src['id'], _scope(src['build']))['last'] = now - 600
+        run = dict(id=2, status='in_progress', conclusion=None, event='workflow_dispatch',
+                   created_at=stamp(now - 200), updated_at=stamp(now - 200), head_branch='main')
+        with patch('app.cloud_builds.time.time', return_value=now), patch.object(
+                self.monitor, '_remote', side_effect=lambda b, ids: [run] if b['workflow']=='lede.yml' else []) as remote:
+            self.monitor._work(False)
+            self.assertEqual(2, remote.call_count)
+            self.assertTrue(any(r['src_id']=='lede' and r['run_id']==2 for r in self.monitor.snapshot()['active']))
+            self.monitor._work(False)
+            self.assertEqual(2, remote.call_count)
+        with patch('app.cloud_builds.time.time', return_value=now + 600), patch.object(self.monitor, '_remote', return_value=[]) as remote:
+            self.monitor.clocks['lede']['retry_after'] = now + 900
+            self.monitor._work(False)
+            self.assertEqual(0, remote.call_count)
+            self.monitor.clocks['lede']['retry_after'] = 0
+            self.monitor._work(False)
+            self.assertEqual(2, remote.call_count)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
