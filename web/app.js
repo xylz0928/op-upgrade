@@ -816,6 +816,85 @@ async function renderFirmware() {
 
 /* ---------- 运行 Tab（M2：当前任务 SSE + 历史 + 详情） ---------- */
 let RUN_ES = null;
+let RUN_VIEW = 0, CLOUD_TIMER = null;
+
+function leaveRunView() {
+  ++RUN_VIEW;
+  clearTimeout(CLOUD_TIMER);
+  CLOUD_TIMER = null;
+  closeRunES();
+}
+
+function cloudRunUrl(value) {
+  try {
+    const u = new URL(value);
+    if (u.origin === "https://github.com" && !u.username && !u.password &&
+        /^\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+\/?$/.test(u.pathname)) return u.origin + u.pathname;
+  } catch { /* 无有效运行链接时只显示编号 */ }
+  return "";
+}
+
+function cloudBuildRow(r) {
+  const status = r.conclusion || r.status || "pending";
+  const label = STR["cloud.state." + status] || status;
+  const color = status === "success" ? "ok" : ["failure", "timed_out", "dispatch_failed"].includes(status) ? "err" :
+    ["cancelled", "action_required", "stale"].includes(status) ? "warn" : "info";
+  const url = cloudRunUrl(r.url);
+  const run = r.run_id ? `#${esc(r.run_id)}` : "GitHub";
+  const time = (ts) => esc(typeof ts === "string" ? ts.replace("T", " ") : ts ?? "—");
+  return `<div class="cloud-run"><div><strong>${esc(r.src_id)}</strong>
+    <span class="badge info">${esc(t("cloud.type"))}</span> <span class="badge ${color}">${esc(label)}</span>
+    ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${run} ↗</a>` : (r.run_id ? run : "")}</div>
+    <small class="muted">${esc(t("cloud.started"))}: ${time(r.started_at)} · ${esc(t("cloud.checked"))}: ${time(r.last_checked_at)}</small></div>`;
+}
+
+function mountCloudView(view, refreshActivity) {
+  const current = () => view === RUN_VIEW && currentTab() === "runs";
+  const btn = $("#cloud-check"), notice = $("#cloud-notice");
+  let sequence = 0, posting = false, checking = false;
+  const busy = () => {
+    btn.disabled = posting || checking;
+    btn.textContent = t(btn.disabled ? "cloud.checking" : "cloud.check");
+  };
+  async function refresh() {
+    clearTimeout(CLOUD_TIMER);
+    const seq = ++sequence;
+    try {
+      const data = await api("/api/cloud-builds"); // 仅本地缓存；显式点击才联网检测
+      if (!current() || seq !== sequence) return;
+      checking = !!data.checking;
+      const active = data.active || [], history = data.history || [];
+      $("#cloud-active").hidden = !active.length;
+      $("#cloud-active-list").innerHTML = active.map(cloudBuildRow).join("");
+      $("#cloud-history").innerHTML = history.map(cloudBuildRow).join("") || `<div class="empty">${esc(t("run.empty"))}</div>`;
+      notice.textContent = "";
+      if (!checking) refreshActivity();
+    } catch (e) {
+      if (!current() || seq !== sequence) return;
+      checking = false;
+      notice.textContent = t("err.load", { e: e.message });
+    } finally {
+      if (current() && seq === sequence) {
+        busy();
+        CLOUD_TIMER = setTimeout(refresh, checking ? 10000 : 60000);
+      }
+    }
+  }
+  btn.onclick = async () => {
+    if (posting || checking) return;
+    posting = true; busy();
+    try {
+      await api("/api/cloud-builds/check", { method: "POST" });
+      if (current()) await refresh();
+    } catch (e) {
+      if (current()) notice.textContent = t("err.load", { e: e.message });
+    } finally {
+      posting = false;
+      if (current()) busy();
+    }
+  };
+  refresh();
+}
 
 function runStatusBadge(st) {
   const m = { queued: "info", running: "info", success: "ok", failed: "err", canceled: "warn" };
@@ -832,45 +911,53 @@ function evLine(e) {
 }
 
 async function renderRuns() {
-  closeRunES();
-  $("#main").innerHTML = `<div class="loading">${esc(t("common.loading"))}</div>`;
-  try {
-    const data = await api("/api/runs?limit=50");
-    const active = data.active, runs = data.runs || [];
+  leaveRunView();
+  const view = RUN_VIEW;
     $("#main").innerHTML = `
       <div class="card">
         <h2>${esc(t("run.active"))}<span class="sub" id="active-sub"></span></h2>
         <div id="active-body"><div class="empty">${esc(t("run.no_active"))}</div></div>
       </div>
+      <div class="card" id="cloud-active" hidden><h2>${esc(t("cloud.active"))}</h2><div id="cloud-active-list"></div></div>
       <div class="grid cols-2">
         <div class="card">
           <h2>${esc(t("run.history"))}</h2>
-          <div id="run-list">${runs.length ? runs.map((r) => {
-            const ok = (r.summary && r.summary.ok) || 0, fail = (r.summary && r.summary.failed) || 0;
-            return `<div class="logline" data-run="${esc(r.id)}" style="cursor:pointer">
-              <span class="ts">${esc((r.created_at || "").replace("T", " ").slice(5, 19))}</span>
-              <span class="src">${esc(stageName(r.stage))}</span>
-              <span class="msg">✓${ok} ✗${fail}</span>${runStatusBadge(r.status)}</div>`;
-          }).join("") : `<div class="empty">${esc(t("run.empty"))}</div>`}</div>
+          <div id="run-list">${esc(t("common.loading"))}</div>
         </div>
         <div class="card">
           <h2>${esc(t("run.detail"))}</h2>
           <div id="run-detail"><div class="empty">${esc(t("common.empty"))}</div></div>
         </div>
       </div>
+      <div class="card"><h2>${esc(t("cloud.history"))}
+        <span class="toolbar"><button class="btn sm ghost" id="cloud-check">${esc(t("cloud.check"))}</button></span></h2>
+        <div class="muted" role="status" id="cloud-notice"></div><div id="cloud-history">${esc(t("common.loading"))}</div></div>
       <div class="card"><h2>${esc(t("run.build_activity"))}</h2>
         <div id="build-activity" style="max-height:360px;overflow:auto"></div></div>`;
     const activity = $("#build-activity");
-    api("/api/logs?source=build&source=scheduler&source=watcher&limit=100").then(data => {
-      activity.innerHTML = (data.events || []).map(evLine).join("") || esc(t("common.empty"));
-    }).catch(e => { activity.textContent = t("err.load", { e: e.message }); });
+    const refreshActivity = () => api("/api/logs?source=build&source=scheduler&source=watcher&limit=100").then(data => {
+      if (view === RUN_VIEW) activity.innerHTML = (data.events || []).map(evLine).join("") || esc(t("common.empty"));
+    }).catch(e => { if (view === RUN_VIEW) activity.textContent = t("err.load", { e: e.message }); });
+    mountCloudView(view, refreshActivity);
+    refreshActivity();
+  try {
+    const data = await api("/api/runs?limit=50");
+    if (view !== RUN_VIEW) return;
+    const active = data.active, runs = data.runs || [];
+    $("#run-list").innerHTML = runs.length ? runs.map((r) => {
+      const ok = r.summary?.ok || 0, fail = r.summary?.failed || 0;
+      return `<div class="logline" data-run="${esc(r.id)}" style="cursor:pointer">
+        <span class="ts">${esc((r.created_at || "").replace("T", " ").slice(5, 19))}</span>
+        <span class="src">${esc(stageName(r.stage))}</span>
+        <span class="msg">✓${esc(ok)} ✗${esc(fail)}</span>${runStatusBadge(r.status)}</div>`;
+    }).join("") : `<div class="empty">${esc(t("run.empty"))}</div>`;
     document.querySelectorAll("[data-run]").forEach((el) => {
       el.onclick = () => loadRunDetail(el.dataset.run);
     });
     if (active) mountActive(active);
     else if (runs.length) loadRunDetail(runs[0].id);
   } catch (e) {
-    $("#main").innerHTML = `<div class="empty">${esc(t("err.load", { e: e.message }))}</div>`;
+    if (view === RUN_VIEW) $("#run-list").textContent = $("#active-body").textContent = t("err.load", { e: e.message });
   }
 }
 
@@ -897,7 +984,11 @@ function mountActive(run) {
   RUN_ES = es;
   es.onmessage = (m) => {
     const e = JSON.parse(m.data);
-    if (e.type === "end") { es.close(); RUN_ES = null; setTimeout(renderRuns, 400); }
+    if (e.type === "end") {
+      const view = RUN_VIEW;
+      es.close(); RUN_ES = null;
+      setTimeout(() => { if (view === RUN_VIEW && currentTab() === "runs") renderRuns(); }, 400);
+    }
     else {
       // 刷机前后：只重采本 run 的 targets（publish 类 → 只刷固件区）
       if (e.code === "run_start" || e.code === "run_end") {
@@ -2240,6 +2331,7 @@ function startStatusPoll() {
 
 async function route() {
   const tab = currentTab();
+  if (tab !== "runs") leaveRunView();
   renderTabs(tab);
   if (tab === "overview") await renderOverview();
   else if (tab === "devices") await renderDevices();

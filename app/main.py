@@ -21,6 +21,7 @@ from . import i18n, jobs as jobs_mod, logs as logs_mod, notify as notify_mod
 from . import scheduler as scheduler_mod, sshutil, status as status_mod
 from .secrets import SecretStore
 from .store import ConfigStore
+from .cloud_builds import CloudBuildMonitor
 
 PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.environ.get("OPUPGRADE_DATA") or os.path.join(PROJECT_DIR, ".data")
@@ -49,6 +50,8 @@ def _status_after_run(run: dict) -> None:
 run_manager.on_complete = _status_after_run
 run_manager.store = store          # 引擎 StageContext 由此取配置
 secrets_store = SecretStore(DATA_DIR, event_log)
+cloud_monitor = CloudBuildMonitor(store, secrets_store, event_log)
+store.cloud_monitor = cloud_monitor
 sshutil.set_secret_resolver(secrets_store.materialize)   # key_ref=secret:<id> → 物化路径
 run_manager.secrets = secrets_store                      # fetch 渠道 github token 用
 
@@ -829,6 +832,16 @@ def _build_token(b: dict) -> str:
     return os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
 
 
+async def api_cloud_builds(request: Request) -> JSONResponse:
+    return JSONResponse(cloud_monitor.snapshot())
+
+
+async def api_cloud_check(request: Request) -> JSONResponse:
+    cloud_monitor.request_check()
+    watcher_mod.request_check(store, event_log, run_manager, secrets_store)
+    return JSONResponse(cloud_monitor.snapshot(), status_code=202)
+
+
 async def api_build_trigger(request: Request) -> JSONResponse:
     """workflow_dispatch 触发（唯一需要 REST 的点：1 次低频 POST；token 走凭据库）。"""
     src_id = request.path_params["src_id"]
@@ -1464,6 +1477,8 @@ routes = [
     Route("/api/pve", api_pve_create, methods=["POST"]),
     Route("/api/pve/{host_id}", api_pve_delete, methods=["DELETE"]),
     Route("/api/logs", api_logs),
+    Route("/api/cloud-builds", api_cloud_builds),
+    Route("/api/cloud-builds/check", api_cloud_check, methods=["POST"]),
     Route("/api/secrets", api_secrets_list),
     Route("/api/secrets", api_secrets_create, methods=["POST"]),
     Route("/api/secrets/{sid}", api_secrets_update, methods=["PUT"]),
@@ -1495,8 +1510,9 @@ routes = [
 
 app = Starlette(routes=routes, middleware=[Middleware(_NoCacheMiddleware)])
 
-# 零 API 编译 watcher（300s 轮询；OPUPGRADE_NO_WATCHER=1 关闭）
+# 云编译状态与固件产物分别检查，页面读取仅返回缓存。
 if os.environ.get("OPUPGRADE_NO_WATCHER") != "1":
+    cloud_monitor.start()
     watcher_mod.start(store, event_log, run_manager, secrets_store)
 # 结构化计划调度线程（30s tick；OPUPGRADE_NO_SCHED=1 关闭）
 if os.environ.get("OPUPGRADE_NO_SCHED") != "1":

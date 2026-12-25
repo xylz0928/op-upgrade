@@ -1,0 +1,117 @@
+from datetime import datetime, timezone
+import httpx
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from app.cloud_builds import CloudBuildMonitor
+
+
+def stamp(ts):
+    return datetime.fromtimestamp(ts, timezone.utc).isoformat(timespec="seconds")
+
+
+class Store:
+    def __init__(self, folder):
+        self.data_dir = folder
+        self.saved = 0
+        self.sources = [{"id": "router", "build": {
+            "repo": "owner/firmware", "workflow": "build.yml", "ref": "main"}}]
+
+    def list_firmware_sources(self):
+        return self.sources
+
+    def save(self):
+        self.saved += 1
+
+
+class CloudBuildTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.store = Store(self.temp.name)
+        self.monitor = CloudBuildMonitor(self.store, {}, Mock())
+        self.scope = '["owner/firmware", "build.yml", "main"]'
+
+    def run_data(self, rid, status, conclusion=None, age=60):
+        ts = stamp(datetime.now(timezone.utc).timestamp() - age)
+        return {"id": rid, "status": status, "conclusion": conclusion,
+                "created_at": ts, "run_started_at": ts, "updated_at": ts,
+                "event": "workflow_dispatch", "head_branch": "main"}
+
+    def test_dispatch_progress_history_and_restart(self):
+        at = stamp(datetime.now(timezone.utc).timestamp())
+        self.monitor.dispatched("router", at, run_id=42)
+        self.monitor.dispatched("router", at, run_id=42)
+        self.assertEqual(1, len(self.monitor.snapshot()["active"]))
+        self.monitor._merge("router", self.scope, "owner/firmware",
+                            [self.run_data(42, "in_progress")], datetime.now().timestamp())
+        active = self.monitor.snapshot()["active"]
+        self.assertEqual("in_progress", active[0]["status"])
+        self.assertEqual(42, active[0]["run_id"])
+        self.assertIn("/actions/runs/42", active[0]["url"])
+        self.monitor._merge("router", self.scope, "owner/firmware",
+                            [self.run_data(42, "completed", "success")], datetime.now().timestamp())
+        self.monitor._save()
+        snapshot = self.monitor.snapshot()
+        self.assertFalse(snapshot["active"])
+        self.assertEqual("success", snapshot["history"][0]["conclusion"])
+        restored = CloudBuildMonitor(self.store, {}, Mock()).snapshot()
+        self.assertEqual(snapshot["history"], restored["history"])
+
+    def test_discovers_active_only_and_keeps_history_bounded(self):
+        self.monitor._merge("router", self.scope, "owner/firmware", [
+            self.run_data(10, "completed", "failure"),
+            self.run_data(11, "in_progress"),
+        ], datetime.now().timestamp())
+        snapshot = self.monitor.snapshot()
+        self.assertEqual([11], [r["run_id"] for r in snapshot["active"]])
+        self.assertFalse(snapshot["history"])
+        self.assertEqual("", ''.join(self.monitor.artifact_anchor("other")))
+        self.assertTrue(self.monitor.artifact_anchor("router"))
+
+    def test_failed_dispatch_is_history(self):
+        at = stamp(datetime.now(timezone.utc).timestamp())
+        self.monitor.dispatched("router", at, error="HTTPStatusError")
+        snapshot = self.monitor.snapshot()
+        self.assertFalse(snapshot["active"])
+        self.assertEqual("dispatch_failed", snapshot["history"][0]["status"])
+
+    def test_normal_interval_and_manual_force(self):
+        now = 1800000000
+        with patch("app.cloud_builds.time.time", return_value=now):
+            with patch.object(self.monitor, "_remote", return_value=[]) as remote:
+                self.monitor._poll("router", self.store.sources[0]["build"], False)
+                self.monitor._poll("router", self.store.sources[0]["build"], False)
+                self.assertEqual(1, remote.call_count)
+                self.monitor._poll("router", self.store.sources[0]["build"], True)
+                self.assertEqual(2, remote.call_count)
+                with patch("app.cloud_builds.time.time", return_value=now + 28800):
+                    self.monitor._poll("router", self.store.sources[0]["build"], False)
+                self.assertEqual(3, remote.call_count)
+
+    def test_failure_backoff_and_force_retry(self):
+        now = 1800000000
+        error = httpx.HTTPError("offline")
+        with patch("app.cloud_builds.time.time", return_value=now):
+            with patch.object(self.monitor, "_remote", side_effect=error) as remote:
+                self.monitor._poll("router", self.store.sources[0]["build"], False)
+                self.monitor._poll("router", self.store.sources[0]["build"], False)
+                self.assertEqual(1, remote.call_count)
+                self.monitor._poll("router", self.store.sources[0]["build"], True)
+                self.assertEqual(2, remote.call_count)
+
+    def test_unresolved_dispatch_becomes_visible_history(self):
+        ts = 1800000000
+        row = {"src_id": "router", "run_id": None, "status": "pending",
+               "conclusion": None, "url": "", "started_at": stamp(ts),
+               "updated_at": stamp(ts), "last_checked_at": None,
+               "_scope": self.scope, "_at": stamp(ts)}
+        self.monitor.rows.append(row)
+        with patch("app.cloud_builds.time.time", return_value=ts + 21601):
+            self.monitor._merge("router", self.scope, "owner/firmware", [], ts + 21601)
+        self.assertEqual("dispatch_unconfirmed", self.monitor.snapshot()["history"][0]["status"])
+
+
+if __name__ == "__main__":
+    unittest.main()

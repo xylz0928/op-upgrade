@@ -290,8 +290,30 @@ def _cache_path(ctx, name: str) -> str:
 
 
 def dispatch_build(store, secrets, src_id: str, log=None) -> dict:
-    """workflow_dispatch 触发编译——固件卡手动按钮与计划 build 定时共用。
-    token: 凭据库 token_ref → 缺省回落 env GITHUB_TOKEN/GH_TOKEN（与手动语义一致）。"""
+    """手动与计划派发共用入口；监控记账失败不能引起重复派发。"""
+    from datetime import datetime
+    at = datetime.now().astimezone().isoformat(timespec="microseconds")
+    monitor = getattr(store, "cloud_monitor", None)
+
+    def record(error=None, run_id=None):
+        if monitor is None:
+            return
+        try:
+            monitor.dispatched(src_id, at, error=error, run_id=run_id)
+        except Exception:
+            if log is not None:
+                log.log("warn", "build", "编译状态记账失败", code="cloud_record_error", src_id=src_id)
+
+    try:
+        result = _dispatch(store, secrets, src_id, log)
+    except (ValueError, httpx.HTTPError) as exc:
+        record(error=type(exc).__name__)
+        raise
+    record(run_id=result.get("run_id"))
+    return result
+
+
+def _dispatch(store, secrets, src_id: str, log=None) -> dict:
     from urllib.parse import quote
     src = next((x for x in store.list_firmware_sources() if x.get("id") == src_id), None)
     if not src:
@@ -326,4 +348,13 @@ def dispatch_build(store, secrets, src_id: str, log=None) -> dict:
     if log is not None:
         log.log("info", "build", f"已触发编译: {b['repo']} {b['workflow']}",
                 code="build_trigger", src_id=src_id)
-    return {"queued": True, "baseline": baseline[:120]}
+    result = {"queued": True, "baseline": baseline[:120]}
+    if r.content:
+        try:
+            data = r.json()
+            rid = data.get("workflow_run_id") if isinstance(data, dict) else None
+            if type(rid) is int and rid > 0:
+                result["run_id"] = rid
+        except ValueError:
+            pass
+    return result
