@@ -38,7 +38,8 @@ function evText(e) {
                     url: e.url || "",
                     timeout: e.timeout ?? "", fw_size: e.fw_size ?? "", cfg: e.cfg ?? "",
                     margin: e.margin ?? "",
-                    sid: e.sid || "", src_id: e.src_id || "", channel: e.channel || "" });
+                    sid: e.sid || "", src_id: e.src_id || "", channel: e.channel || "",
+                    run_id: e.run_id ?? "", status: e.status || "", conclusion: e.conclusion || "" });
   }
   return e.msg;
 }
@@ -885,6 +886,7 @@ function mountCloudView(view, refreshActivity) {
     posting = true; busy();
     try {
       await api("/api/cloud-builds/check", { method: "POST" });
+      refreshActivity();
       if (current()) await refresh();
     } catch (e) {
       if (current()) notice.textContent = t("err.load", { e: e.message });
@@ -915,7 +917,8 @@ async function renderRuns() {
   const view = RUN_VIEW;
     $("#main").innerHTML = `
       <div class="card">
-        <h2>${esc(t("run.active"))}<span class="sub" id="active-sub"></span></h2>
+        <h2>${esc(t("run.active"))}<span class="sub" id="active-sub"></span>
+          <span class="toolbar"><button class="btn sm ghost" id="cloud-check">${esc(t("cloud.check"))}</button></span></h2>
         <div id="active-body"><div class="empty">${esc(t("run.no_active"))}</div></div>
       </div>
       <div class="card" id="cloud-active" hidden><h2>${esc(t("cloud.active"))}</h2><div id="cloud-active-list"></div></div>
@@ -929,8 +932,7 @@ async function renderRuns() {
           <div id="run-detail"><div class="empty">${esc(t("common.empty"))}</div></div>
         </div>
       </div>
-      <div class="card"><h2>${esc(t("cloud.history"))}
-        <span class="toolbar"><button class="btn sm ghost" id="cloud-check">${esc(t("cloud.check"))}</button></span></h2>
+      <div class="card"><h2>${esc(t("cloud.history"))}</h2>
         <div class="muted" role="status" id="cloud-notice"></div><div id="cloud-history">${esc(t("common.loading"))}</div></div>
       <div class="card"><h2>${esc(t("run.build_activity"))}</h2>
         <div id="build-activity" style="max-height:360px;overflow:auto"></div></div>`;

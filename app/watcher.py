@@ -154,6 +154,7 @@ def request_check(store, event_log, run_manager, secrets) -> bool:
         if _REQUESTED:
             return False
         _REQUESTED = True
+    event_log.log("info", "watcher", "手动发起版本检测", code="watch_manual")
 
     def work():
         global _REQUESTED

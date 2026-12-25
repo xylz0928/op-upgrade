@@ -60,6 +60,7 @@ class CloudBuildTest(unittest.TestCase):
         self.assertEqual(snapshot["history"], restored["history"])
 
     def test_discovers_active_only_and_keeps_history_bounded(self):
+        self.monitor.log.log.reset_mock()
         self.monitor._merge("router", self.scope, "owner/firmware", [
             self.run_data(10, "completed", "failure"),
             self.run_data(11, "in_progress"),
@@ -69,6 +70,11 @@ class CloudBuildTest(unittest.TestCase):
         self.assertFalse(snapshot["history"])
         self.assertEqual("", ''.join(self.monitor.artifact_anchor("other")))
         self.assertTrue(self.monitor.artifact_anchor("router"))
+        self.assertEqual(["cloud_detect"], [c.kwargs["code"] for c in self.monitor.log.log.call_args_list])
+        self.monitor._merge("router", self.scope, "owner/firmware",
+                            [self.run_data(11, "completed", "failure")],
+                            datetime.now().timestamp())
+        self.assertEqual("cloud_fail", self.monitor.log.log.call_args.kwargs["code"])
 
     def test_failed_dispatch_is_history(self):
         at = stamp(datetime.now(timezone.utc).timestamp())

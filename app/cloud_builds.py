@@ -140,6 +140,7 @@ class CloudBuildMonitor:
             if self._checking:
                 return False
             self._checking = True
+        self.log.log('info', 'build', '手动发起云编译检测', code='cloud_manual')
         threading.Thread(target=self._work, args=(True,), daemon=True, name='cloud-build-check').start()
         return True
 
@@ -234,6 +235,7 @@ class CloudBuildMonitor:
                                  and v['id'] not in known and -30 <= _epoch(v['created_at'])-_epoch(p['_at']) <= 120]
         for g in runs:
             rid = g['id']; r = known.get(rid)
+            discovered = False
             if r is None:
                 matches = [p for p in pending if rid in candidates[id(p)]]
                 if len(matches)==1 and len(candidates[id(matches[0])])==1:
@@ -245,11 +247,27 @@ class CloudBuildMonitor:
                         continue
                     r = _row(sid,g['created_at'],rid,g['status']); r['_scope']=scope
                     self.rows.append(r)
+                    discovered = True
                 known[rid]=r
+            previous = (r.get('status'), r.get('conclusion'))
             r.update(run_id=rid, status=g['status'], conclusion=g.get('conclusion'),
                      url=f'https://github.com/{repo}/actions/runs/{rid}',
                      started_at=g.get('run_started_at') or g['created_at'],
                      updated_at=g.get('updated_at') or g['created_at'], last_checked_at=_stamp(now))
+            current = (r['status'], r['conclusion'])
+            if discovered:
+                self.log.log('info', 'build', f"检测到云端编译 {sid} #{rid}：{r['status']}",
+                             code='cloud_detect', src_id=sid, run_id=rid, status=r['status'])
+            elif previous != current:
+                if r['status'] == 'completed':
+                    ok = r['conclusion'] == 'success'
+                    self.log.log('info' if ok else 'warn', 'build',
+                                 f"云端编译结束 {sid} #{rid}：{r['conclusion'] or 'unknown'}",
+                                 code='cloud_success' if ok else 'cloud_fail',
+                                 src_id=sid, run_id=rid, conclusion=r['conclusion'])
+                else:
+                    self.log.log('info', 'build', f"云端编译状态 {sid} #{rid}：{r['status']}",
+                                 code='cloud_update', src_id=sid, run_id=rid, status=r['status'])
         for p in pending:
             p['last_checked_at'] = _stamp(now)
             if now - _epoch(p['_at']) > 21600:
