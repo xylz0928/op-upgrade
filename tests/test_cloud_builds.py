@@ -101,6 +101,23 @@ class CloudBuildTest(unittest.TestCase):
                 self.monitor._poll("router", self.store.sources[0]["build"], True)
                 self.assertEqual(2, remote.call_count)
 
+    def test_first_check_recovers_dispatch_during_silent_phase(self):
+        now = 1800000000
+        at = stamp(now - 1800)
+        self.monitor.dispatched("router", at)
+        run = {"id": 77, "status": "in_progress", "conclusion": None,
+               "created_at": stamp(now - 1750), "run_started_at": stamp(now - 1750),
+               "updated_at": stamp(now - 1750), "event": "workflow_dispatch",
+               "head_branch": "main"}
+        with patch("app.cloud_builds.time.time", return_value=now):
+            with patch.object(self.monitor, "_remote", return_value=[run]) as remote:
+                self.monitor._poll("router", self.store.sources[0]["build"], False)
+                self.assertEqual(1, remote.call_count)
+        active = self.monitor.snapshot()["active"]
+        self.assertEqual(1, len(active))
+        self.assertEqual(77, active[0]["run_id"])
+        self.assertEqual("in_progress", active[0]["status"])
+
     def test_unresolved_dispatch_becomes_visible_history(self):
         ts = 1800000000
         row = {"src_id": "router", "run_id": None, "status": "pending",

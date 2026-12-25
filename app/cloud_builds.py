@@ -171,7 +171,11 @@ class CloudBuildMonitor:
             active = [r for r in self.rows if r['src_id']==sid and r['_scope']==scope and not _done(r)]
             thresholds = [_interval(now-_epoch(r['started_at'])) for r in active] if active else [28800]
             eligible = [v for v in thresholds if v is not None]
-            if not force and (not eligible or now-clock.get('last',0) < min(eligible) or now < clock.get('retry_after',0)):
+            # 首次检查必须识别运行：迁移自旧版本时可能正处于静默段，若直接
+            # 按已运行时间节流，就不知道真实 Run ID/状态，重启恢复失效。
+            initial = not clock.get('last')
+            if not force and not initial and (
+                    not eligible or now-clock['last'] < min(eligible) or now < clock.get('retry_after',0)):
                 return
             clock['last'] = now
             known_ids = {r['run_id'] for r in active if r['run_id']}
