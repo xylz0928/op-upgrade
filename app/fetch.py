@@ -309,7 +309,7 @@ def dispatch_build(store, secrets, src_id: str, log=None) -> dict:
         baseline = build_fingerprint(src, token)
     except Exception:
         baseline = ""
-    url = (f"https://github.com/repos/{b['repo']}/actions/workflows/"
+    url = (f"https://api.github.com/repos/{b['repo']}/actions/workflows/"
            f"{quote(b['workflow'])}/dispatches")
     r = httpx.post(url,
                    json={"ref": b.get("ref") or "main", "inputs": b.get("inputs") or {}},
