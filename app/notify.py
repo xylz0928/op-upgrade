@@ -18,7 +18,7 @@ from datetime import datetime
 
 import httpx
 
-from .engine import CODE_TEXT, code_text, stage_name
+from .engine import CODE_TEXT, code_text, result_label, stage_name
 
 
 def env_info() -> dict:
@@ -168,9 +168,7 @@ def run_report(run: dict, lang: str = "zh") -> tuple:
         code = r.get("code", 1)
         emoji = _EMOJI.get(code, "❌")
         text = code_text(code, lang)
-        # 成功项不显示数字 0：否则“0 成功”会被读成成功数量为零。
-        # 非零结果保留退出码，便于直接定位失败类型。
-        label = text if code == 0 else f"{code} {text}"
+        label = result_label(code, text)
         line = f"{emoji} `{r.get('id')}` **{label}**"
         if code != 0 and r.get("msg"):
             line += f" — `{str(r['msg'])[:160]}`"
@@ -215,7 +213,7 @@ def run_report(run: dict, lang: str = "zh") -> tuple:
         color = "#16a34a" if code == 0 else ("#e0a013" if code == 5 else "#dc2626")
         emoji = _EMOJI.get(code, "❌")
         detail = str(r.get("msg") or "")[:220] if code != 0 else ""
-        label = text if code == 0 else f"{code} {text}"
+        label = result_label(code, text)
         rows.append(
             f'<tr><td style="color:{color};font-weight:700;padding-right:6px">{emoji}</td>'
             f'<td style="font-family:ui-monospace,Menlo,monospace;padding-right:8px">'

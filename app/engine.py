@@ -587,6 +587,11 @@ def code_text(code: int, lang: str = "zh") -> str:
     return d.get(code, "unknown" if lang == "en" else "未知")
 
 
+def result_label(code: int, text: str) -> str:
+    """成功项不显示数字 0，避免把结果码误读为成功数量。"""
+    return text if code == 0 else f"{code} {text}"
+
+
 def _scp_send(file_path: str, ch: dict, dev: dict, ctx: StageContext) -> tuple:
     argv = ["scp", "-O", "-P", str(ch.get("port", 22)),
             "-o", "ConnectTimeout=10", "-o", "BatchMode=yes",
@@ -1052,7 +1057,7 @@ def stage_upgrade(ctx: StageContext):
         rec["duration_s"] = round(time.time() - t_dev, 1)
         rec["text"] = CODE_TEXT.get(rec["code"], "未知")
         results.append(rec)
-        ctx.emit(f"[{did}] 结果：{rec['code']} {rec['text']} {rec['msg']}",
+        ctx.emit(f"[{did}] 结果：{result_label(rec['code'], rec['text'])} {rec['msg']}",
                  level="info" if rec["code"] == 0 else "error",
                  code="dev_result", device=did, result=rec["code"],
                  text=rec.get("text", ""), detail=rec.get("msg", ""))
