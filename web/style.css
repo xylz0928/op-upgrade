@@ -471,3 +471,4 @@ tr.grp-start td { border-top: 3px double var(--border-color-high); padding-top: 
 .cloud-run { padding: 9px 0; border-bottom: 1px solid var(--border-color-low); line-height: 1.8; }
 .cloud-run:last-child { border-bottom: 0; }
 .cloud-run small { display: block; overflow-wrap: anywhere; }
+#build-activity { max-height: 360px; overflow: auto; }

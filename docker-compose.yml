@@ -8,7 +8,7 @@ services:
     container_name: op-upgrade
     restart: unless-stopped
     labels:
-      com.op-upgrade.milestone: "1.5.4" # 里程碑标记（改此值可强制栈重建）
+      com.op-upgrade.milestone: "1.5.5" # 里程碑标记（改此值可强制栈重建）
     ports:
       - "127.0.0.1:${OPU_PORT:-18099}:8080"
     volumes:

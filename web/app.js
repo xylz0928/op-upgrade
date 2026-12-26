@@ -855,6 +855,24 @@ function cloudBuildRow(r) {
     <div><small class="muted">${esc(t("cloud.checked"))}: ${time(r.last_checked_at)}</small></div></div>`;
 }
 
+// 固定可见行数：按当前渲染出的行高算出 N 行高度，内容超出时在区域内滚动。
+// 同组面板共用这个高度，保证左右卡片等高。
+function fitScrollRows(box, selector, rowsShown, peers = []) {
+  if (!box) return;
+  const rows = Array.from(box.children).filter((el) => el.matches(selector)).slice(0, rowsShown);
+  const targets = [box, ...peers].filter(Boolean);
+  if (!rows.length) {
+    targets.forEach((el) => { el.style.height = ""; el.style.maxHeight = ""; el.style.overflowY = ""; });
+    return;
+  }
+  const height = rows.reduce((sum, el) => sum + el.offsetHeight, 0);
+  targets.forEach((el) => {
+    el.style.height = `${height}px`;
+    el.style.maxHeight = "none";
+    el.style.overflowY = "auto";
+  });
+}
+
 function mountCloudView(view, refreshActivity) {
   const current = () => view === RUN_VIEW && currentTab() === "runs";
   const btn = $("#cloud-check"), notice = $("#cloud-notice");
@@ -874,6 +892,7 @@ function mountCloudView(view, refreshActivity) {
       $("#cloud-active").hidden = !active.length;
       $("#cloud-active-list").innerHTML = active.map(cloudBuildRow).join("");
       $("#cloud-history").innerHTML = history.map(cloudBuildRow).join("") || `<div class="empty">${esc(t("run.empty"))}</div>`;
+      fitScrollRows($("#cloud-history"), ".cloud-run", 3, [$("#build-activity")]);
       notice.textContent = "";
       if (!checking) refreshActivity();
     } catch (e) {
@@ -942,7 +961,7 @@ async function renderRuns() {
         <div class="card"><h2>${esc(t("cloud.history"))}</h2>
           <div class="muted" role="status" id="cloud-notice"></div><div id="cloud-history">${esc(t("common.loading"))}</div></div>
         <div class="card"><h2>${esc(t("run.build_activity"))}</h2>
-          <div id="build-activity" style="max-height:360px;overflow:auto"></div></div>
+          <div id="build-activity"></div></div>
       </div>`;
     const activity = $("#build-activity");
     const refreshActivity = () => api("/api/logs?source=build&source=scheduler&source=watcher&limit=100").then(data => {
@@ -951,7 +970,7 @@ async function renderRuns() {
     mountCloudView(view, refreshActivity);
     refreshActivity();
   try {
-    const data = await api("/api/runs?limit=50");
+    const data = await api("/api/runs?limit=100");
     if (view !== RUN_VIEW) return;
     const active = data.active, runs = data.runs || [];
     $("#run-list").innerHTML = runs.length ? runs.map((r) => {
@@ -961,6 +980,7 @@ async function renderRuns() {
         <span class="src">${esc(stageName(r.stage))}</span>
         <span class="msg">✓${esc(ok)} ✗${esc(fail)}</span>${runStatusBadge(r.status)}</div>`;
     }).join("") : `<div class="empty">${esc(t("run.empty"))}</div>`;
+    fitScrollRows($("#run-list"), ".logline", 25, [$("#run-detail")]);
     document.querySelectorAll("[data-run]").forEach((el) => {
       el.onclick = () => loadRunDetail(el.dataset.run);
     });
@@ -1030,12 +1050,12 @@ async function loadRunDetail(id) {
       <h4>${esc(t("run.results"))}</h4>
       ${res ? `<table><tbody>${res}</tbody></table>` : `<div class="muted">—</div>`}
       <h4>${esc(t("runs.title"))}</h4>
-      <div id="run-events" style="max-height:460px;overflow:auto">${(r.events || []).map(evLine).join("") ||
+      <div id="run-events">${(r.events || []).map(evLine).join("") ||
         `<div class="empty">${esc(t("runs.no_events"))}</div>`}</div>`;
-    // 事件区自动滚到底（学执行面板）：跑完后直接看到等待上线/结果等尾部事件，
+    // 详情区自动滚到底（学执行面板）：跑完后直接看到等待上线/结果等尾部事件，
     // 不再因视口截断而遗漏尾部事件
-    const re = document.getElementById("run-events");
-    if (re) re.scrollTop = re.scrollHeight;
+    const rd = document.getElementById("run-detail");
+    if (rd) rd.scrollTop = rd.scrollHeight;
   } catch (e) {
     toast(t("err.load", { e: e.message }));
   }
