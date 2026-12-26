@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from app.cloud_builds import CloudBuildMonitor
+from app.cloud_builds import CloudBuildMonitor, _epoch, _local_iso, _stamp
 
 
 def stamp(ts):
@@ -26,6 +26,19 @@ class Store:
 
 
 class CloudBuildTest(unittest.TestCase):
+    def test_times_use_docker_local_timezone(self):
+        utils_tz = datetime.now().astimezone().utcoffset()
+        self.assertEqual(datetime.fromisoformat(_stamp(1800000000)).utcoffset(), utils_tz)
+        self.assertEqual(datetime.fromisoformat(_local_iso("2026-12-25T23:01:25Z")).utcoffset(), utils_tz)
+        self.assertEqual(_epoch(_local_iso("2026-12-25T23:01:25Z")), _epoch("2026-12-25T23:01:25Z"))
+        self.monitor.rows.append({"src_id": "old", "status": "completed", "conclusion": "success",
+                                  "started_at": "2026-12-25T23:01:25+00:00",
+                                  "updated_at": "2026-12-25T23:01:25+00:00",
+                                  "last_checked_at": "2026-12-25T23:11:25+00:00", "_scope": self.scope})
+        row = self.monitor.snapshot()["history"][0]
+        self.assertEqual(datetime.fromisoformat(row["started_at"]).utcoffset(), utils_tz)
+        self.assertEqual(datetime.fromisoformat(row["last_checked_at"]).utcoffset(), utils_tz)
+
     def test_cross_source_discovery_and_backoff(self):
         from app.cloud_builds import _scope
         now = 1800000000

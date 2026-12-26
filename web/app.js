@@ -49,6 +49,11 @@ function resText(x) {
   return STR["rc." + x.code] ? t("rc." + x.code) : (x.text || "");
 }
 
+function resLabel(x) {
+  const text = resText(x);
+  return x.code === 0 ? text : `${x.code} ${text}`;
+}
+
 async function api(path, opts) {
   const r = await fetch(path, opts);
   const body = await r.json().catch(() => ({}));
@@ -1007,7 +1012,7 @@ async function loadRunDetail(id) {
     const r = await api(`/api/runs/${encodeURIComponent(id)}`);
     const res = (r.results || []).map((x) => `<tr>
       <td>${esc(x.id)}</td>
-      <td><span class="badge ${x.code === 0 ? "ok" : ((x.code === 5 || x.code === 6) ? "warn" : "err")}">${x.code} ${esc(resText(x))}</span></td>
+      <td><span class="badge ${x.code === 0 ? "ok" : ((x.code === 5 || x.code === 6) ? "warn" : "err")}">${esc(resLabel(x))}</span></td>
       <td class="mono">${esc(x.msg || "")}${x.delete && x.delete.length
         ? `<div class="muted">${x.delete.map(esc).join("<br>")}</div>` : ""}</td>
       <td class="muted">${x.duration_s != null ? x.duration_s + "s" : ""}</td>

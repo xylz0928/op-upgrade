@@ -13,7 +13,7 @@ import httpx
 
 
 def _stamp(ts):
-    return datetime.fromtimestamp(ts, timezone.utc).isoformat(timespec="seconds")
+    return datetime.fromtimestamp(ts).astimezone().isoformat(timespec="seconds")
 
 
 def _epoch(value):
@@ -21,6 +21,16 @@ def _epoch(value):
         return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
     except (ValueError, TypeError, AttributeError, OverflowError):
         return 0
+
+
+def _local_iso(value):
+    """GitHub UTC 时间统一转为当前 Docker 容器的本地时区。"""
+    if not value:
+        return value
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).astimezone().isoformat(timespec="seconds")
+    except (ValueError, TypeError, AttributeError, OverflowError):
+        return value
 
 
 def _done(r):
@@ -80,7 +90,12 @@ class CloudBuildMonitor:
     def snapshot(self):
         with self.lock:
             rows = sorted(self.rows, key=lambda r: _epoch(r['updated_at']), reverse=True)
-            clean = lambda r: {k:v for k,v in r.items() if not k.startswith('_')}
+            def clean(r):
+                row = {k: v for k, v in r.items() if not k.startswith('_')}
+                for key in ('started_at', 'updated_at', 'last_checked_at'):
+                    if row.get(key):
+                        row[key] = _local_iso(row[key])
+                return row
             return {'active': [clean(r) for r in rows if not _done(r)],
                     'history': [clean(r) for r in rows if _done(r)], 'checking': self._checking}
 
@@ -270,8 +285,8 @@ class CloudBuildMonitor:
             previous = (r.get('status'), r.get('conclusion'))
             r.update(run_id=rid, status=g['status'], conclusion=g.get('conclusion'),
                      url=f'https://github.com/{repo}/actions/runs/{rid}',
-                     started_at=g.get('run_started_at') or g['created_at'],
-                     updated_at=g.get('updated_at') or g['created_at'], last_checked_at=_stamp(now))
+                     started_at=_local_iso(g.get('run_started_at') or g['created_at']),
+                     updated_at=_local_iso(g.get('updated_at') or g['created_at']), last_checked_at=_stamp(now))
             current = (r['status'], r['conclusion'])
             if discovered:
                 self.log.log('info', 'build', f"检测到云端编译 {sid} #{rid}：{r['status']}",
