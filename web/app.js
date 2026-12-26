@@ -937,10 +937,12 @@ async function renderRuns() {
           <div id="run-detail"><div class="empty">${esc(t("common.empty"))}</div></div>
         </div>
       </div>
-      <div class="card"><h2>${esc(t("cloud.history"))}</h2>
-        <div class="muted" role="status" id="cloud-notice"></div><div id="cloud-history">${esc(t("common.loading"))}</div></div>
-      <div class="card"><h2>${esc(t("run.build_activity"))}</h2>
-        <div id="build-activity" style="max-height:360px;overflow:auto"></div></div>`;
+      <div class="grid cols-2">
+        <div class="card"><h2>${esc(t("cloud.history"))}</h2>
+          <div class="muted" role="status" id="cloud-notice"></div><div id="cloud-history">${esc(t("common.loading"))}</div></div>
+        <div class="card"><h2>${esc(t("run.build_activity"))}</h2>
+          <div id="build-activity" style="max-height:360px;overflow:auto"></div></div>
+      </div>`;
     const activity = $("#build-activity");
     const refreshActivity = () => api("/api/logs?source=build&source=scheduler&source=watcher&limit=100").then(data => {
       if (view === RUN_VIEW) activity.innerHTML = (data.events || []).map(evLine).join("") || esc(t("common.empty"));
