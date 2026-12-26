@@ -849,9 +849,10 @@ function cloudBuildRow(r) {
   const run = r.run_id ? `#${esc(r.run_id)}` : "GitHub";
   const time = (ts) => esc(typeof ts === "string" ? ts.replace("T", " ") : ts ?? "—");
   return `<div class="cloud-run"><div><strong>${esc(r.src_id)}</strong>
-    <span class="badge info">${esc(t("cloud.type"))}</span> <span class="badge ${color}">${esc(label)}</span>
-    ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${run} ↗</a>` : (r.run_id ? run : "")}</div>
-    <small class="muted">${esc(t("cloud.started"))}: ${time(r.started_at)} · ${esc(t("cloud.checked"))}: ${time(r.last_checked_at)}</small></div>`;
+    <span class="badge info">${esc(t("cloud.type"))}</span> <span class="badge ${color}">${esc(label)}</span></div>
+    <div>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${run} ↗</a>` : (r.run_id ? run : "—")}</div>
+    <div><small class="muted">${esc(t("cloud.started"))}: ${time(r.started_at)}</small></div>
+    <div><small class="muted">${esc(t("cloud.checked"))}: ${time(r.last_checked_at)}</small></div></div>`;
 }
 
 function mountCloudView(view, refreshActivity) {
