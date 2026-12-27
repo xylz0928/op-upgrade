@@ -936,7 +936,7 @@ def _transfer(dev: dict, ctx: StageContext, file_path: str, sha: str = "",
     return False, None, msg
 
 
-_SPACE_MARGIN = 4 * 1024 * 1024   # 与 opota 同：4MB 余量
+_SPACE_MARGIN = 4 * 1024 * 1024   # 双份镜像与配置备份之外的基础余量
 
 
 def _human(n: int) -> str:
@@ -963,39 +963,32 @@ def _head_size(url: str) -> int:
     return 0
 
 
-def _space_probe(dev: dict, ctx: StageContext) -> tuple:
-    """(free, total, cfg_bytes)：df /tmp + 配置备份体积。
-    cfg 口径同 opota：sysupgrade -b 实测（失败回退 du -sk /etc/config）。"""
+def _space_probe(dev: dict, ctx: StageContext, cfg_bytes: int = 0) -> tuple:
+    """(free, total, cfg_bytes)：读取 /tmp 空间并保留已测得的备份体积。"""
     rc, out, _ = _run_ssh(dev, ctx,
                           "df -k /tmp | awk 'NR==2 {print $4*1024, $2*1024}'")
     nums = re.findall(r"\d+", out or "")
     free = int(nums[0]) if nums else 0
     total = int(nums[1]) if len(nums) > 1 else 0
-    rc2, out2, _ = _run_ssh(
-        dev, ctx,
-        "if sysupgrade -b /tmp/.opup-cfg.tgz >/dev/null 2>&1 && "
-        "[ -s /tmp/.opup-cfg.tgz ]; then wc -c < /tmp/.opup-cfg.tgz; "
-        "rm -f /tmp/.opup-cfg.tgz; "
-        "else rm -f /tmp/.opup-cfg.tgz; du -sk /etc/config | awk '{print $1*1024}'; fi")
-    m = re.search(r"\d+", out2 or "")
-    cfg = int(m.group()) if m else 0
-    return free, total, cfg
+    return free, total, cfg_bytes
 
 
-def _space_check(dev: dict, ctx: StageContext, fw_size: int) -> tuple:
-    """升级前空间预检（学习 opota do_space）：需 = 固件 + 配置备份 + 4MB 余量。
+def _space_check(dev: dict, ctx: StageContext, fw_size: int,
+                 cfg_size: int = 0) -> tuple:
+    """升级前空间预检：需 = 双份固件 + 配置备份 + 4MB 余量。
     不足 → 先清 /tmp 旧固件镜像（*.img.gz/*.img/*.bin，学 do_clean 记释放字节）再复测；
     仍不足 → 中止（不传输不触发）。事件全程留痕：剩余空间、是否跳过清理一目了然。"""
     did = dev.get("id")
-    free, total, cfg = _space_probe(dev, ctx)
-    need = fw_size + cfg + _SPACE_MARGIN
+    free, total, cfg = _space_probe(dev, ctx, cfg_size)
+    need = 2 * fw_size + cfg + _SPACE_MARGIN
     enough = free >= need
     tail = "；跳过空间清理（空间充足）" if enough else ""
-    ctx.emit(f"[{did}] 空间预检：固件 {_human(fw_size)} + 配置备份 {_human(cfg)} "
+    ctx.emit(f"[{did}] 空间预检：双份固件 {_human(2 * fw_size)} "
+             f"+ 配置备份 {_human(cfg)} "
              f"+ 余量 {_human(_SPACE_MARGIN)} = 需 {_human(need)}；"
              f"可用空间 {_human(free)}（/tmp 总 {_human(total)}）→ {'够' if enough else '不足'}{tail}",
              code="x_space", device=did, free=_human(free), total=_human(total),
-             need=_human(need), fw_size=_human(fw_size), cfg=_human(cfg),
+             need=_human(need), fw_size=_human(2 * fw_size), cfg=_human(cfg),
              margin=_human(_SPACE_MARGIN), ok="够" if enough else "不足")
     if enough:
         return True, ""
@@ -1018,11 +1011,15 @@ def _space_check(dev: dict, ctx: StageContext, fw_size: int) -> tuple:
     free2 = int(m.group()) if m else free
     if free2 >= need:
         ctx.emit(f"[{did}] 空间复测：可用空间 {_human(free2)} ≥ 需 {_human(need)}，继续升级",
-                 code="x_space", device=did, free=_human(free2), need=_human(need))
+                 code="x_space", device=did, free=_human(free2), need=_human(need),
+                 fw_size=_human(2 * fw_size), cfg=_human(cfg),
+                 margin=_human(_SPACE_MARGIN), total=_human(total), ok="够")
         return True, ""
     ctx.emit(f"[{did}] 空间不足（清理后仍需 {_human(need)} / 可用 {_human(free2)}），中止",
              level="error", code="x_space_low", device=did,
-             free=_human(free2), need=_human(need))
+             free=_human(free2), need=_human(need), fw_size=_human(2 * fw_size),
+             cfg=_human(cfg), margin=_human(_SPACE_MARGIN), total=_human(total),
+             ok="不足")
     return False, f"空间不足（需 {need} / 可用 {free2}）"
 
 
@@ -1091,6 +1088,28 @@ def stage_upgrade(ctx: StageContext):
 
 
 def _upgrade_one(dev: dict, ctx: StageContext, rec: dict) -> None:
+    """每台设备获取互斥锁；无论前置步骤如何结束均释放锁。"""
+    did = dev.get("id")
+    lock = "/tmp/.op-upgrade-sysupgrade.lock"
+    check = (
+        "if pidof sysupgrade >/dev/null 2>&1 || "
+        "pgrep -f '[s]ysupgrade -b' >/dev/null 2>&1; then echo busy; exit 3; fi; "
+        f"if mkdir {lock} 2>/dev/null; then echo $$ > {lock}/pid; echo locked; "
+        "else echo busy; exit 3; fi"
+    )
+    rc, out, _ = _run_ssh(dev, ctx, check, timeout=15)
+    if rc != 0 or "locked" not in (out or ""):
+        rec.update(code=1, msg="设备已有升级/备份流程或互斥锁，拒绝重复运行")
+        ctx.emit(f"[{did}] 已有升级/备份流程或互斥锁，拒绝重复运行",
+                 level="warn", code="x_busy", device=did)
+        return
+    try:
+        _upgrade_one_locked(dev, ctx, rec)
+    finally:
+        _run_ssh(dev, ctx, f"rm -rf {lock}", timeout=10)
+
+
+def _upgrade_one_locked(dev: dict, ctx: StageContext, rec: dict) -> None:
     did = dev.get("id")
     # 1) 固件系列与获取链（M3：fetch 有序 failover）
     src = next((s for s in ctx.store.list_firmware_sources()
@@ -1123,7 +1142,19 @@ def _upgrade_one(dev: dict, ctx: StageContext, rec: dict) -> None:
     if not got:
         rec.update(code=1, msg=f"获取失败（渠道链: {','.join(chain)}）")
         return
-    # 3.5 升级前空间预检（学习 opota：固件+配置备份+4MB；不足先清旧镜像再复测）
+    # 3.5 限时配置备份预检；失败或超时不得继续传输。
+    probe = ("p=/tmp/.opup-preflight-$$.tgz; "
+             "trap 'rm -f $p' EXIT HUP INT TERM; "
+             "if timeout 45 sysupgrade -b $p >/dev/null 2>&1 && [ -s $p ]; "
+             "then n=$(wc -c < $p); rm -f $p; trap - EXIT HUP INT TERM; "
+             "echo backup-ok:$n; else rm -f $p; exit 1; fi")
+    prc, pout, perr = _run_ssh(dev, ctx, probe, timeout=55)
+    backup_size_match = re.search(r"backup-ok:(\d+)", pout or "")
+    if prc != 0 or not backup_size_match or int(backup_size_match.group(1)) <= 0:
+        rec.update(code=1, msg="配置备份预检失败或超时；未传输镜像、未触发升级")
+        ctx.emit(f"[{did}] 配置备份预检失败或超时，中止升级",
+                 level="error", code="x_backup_preflight_fail", device=did)
+        return
     if got["kind"] == "local":
         try:
             fw_size = os.stat(got["path"]).st_size
@@ -1132,13 +1163,15 @@ def _upgrade_one(dev: dict, ctx: StageContext, rec: dict) -> None:
     else:
         fw_size = _head_size(got.get("url") or "")
     if fw_size <= 0:
-        ctx.emit(f"[{did}] 无法获取固件体积，跳过空间预检（继续）",
-                 level="warn", code="x_space_skip", device=did)
-    else:
-        sp_ok, sp_msg = _space_check(dev, ctx, fw_size)
-        if not sp_ok:
-            rec.update(code=1, msg=sp_msg)
-            return
+        rec.update(code=1, msg="无法确定镜像大小，空间预检失败；未传输镜像")
+        ctx.emit(f"[{did}] 无法确定镜像大小，空间预检失败，中止",
+                 level="error", code="x_space_unknown", device=did)
+        return
+    cfg_size = int(backup_size_match.group(1))
+    sp_ok, sp_msg = _space_check(dev, ctx, fw_size, cfg_size)
+    if not sp_ok:
+        rec.update(code=1, msg=sp_msg)
+        return
     if got["kind"] == "local":
         sha = _sha_local(got["path"])
         if sha:
@@ -1169,21 +1202,35 @@ def _upgrade_one(dev: dict, ctx: StageContext, rec: dict) -> None:
                      level="warn", code="x_hook_fail", device=did)
     # 5) 触发 sysupgrade（nohup 后台，无法捕获退出码——沿用原语义）
     rc, out, err = _run_ssh(dev, ctx,
-                            f"test -f /tmp/{fw_name} && "
+                            "if pidof sysupgrade >/dev/null 2>&1 || "
+                            "pgrep -f '[s]ysupgrade -b' >/dev/null 2>&1; then exit 3; fi; "
+                            f"test -f /tmp/{fw_name} || exit 4; "
                             f"nohup /sbin/sysupgrade /tmp/{fw_name} "
-                            f"> /tmp/sysupgrade.log 2>&1 & echo triggered",
+                            f"> /tmp/sysupgrade.log 2>&1 </dev/null & echo triggered",
                             timeout=15)
     if rc != 0 or "triggered" not in (out or ""):
         rec.update(code=2, msg=f"触发失败: {err.strip()[:120]}")
         return
     ctx.emit(f"[{did}] sysupgrade 已触发，等待重启…", code="x_triggered", device=did)
-    # 6) 等关机；超时兜底 reboot -f（原脚本语义）——等待参数按 type 自动匹配
+    # 6) 等关机；超时仅诊断，不强制重启或自动重试。
     w = _waits(dev, ctx)
     t_down = time.time()
     if not _wait_down(dev, ctx, int(w["shutdown"])):
-        ctx.emit(f"[{did}] 未观测到关机，reboot -f 兜底", level="warn",
-                 code="x_noshutdown", device=did)
-        _run_ssh(dev, ctx, "reboot -f", timeout=10)
+        rc, out, err = _run_ssh(
+            dev, ctx,
+            "if pidof sysupgrade >/dev/null 2>&1; then echo SYSUPGRADE_RUNNING; "
+            "else echo '---SYSUPGRADE_LOG---'; tail -n 80 /tmp/sysupgrade.log 2>/dev/null; fi",
+            timeout=12)
+        diagnostic = (out or "") + " " + (err or "")
+        ongoing = "SYSUPGRADE_RUNNING" in diagnostic or re.search(
+            r"(upgrade|writing|erasing|flashing|image|sysupgrade).*(in progress|ongoing|writing|erasing)|"
+            r"(in progress|ongoing|writing|erasing|flashing)", diagnostic, re.I)
+        ctx.emit(f"[{did}] 未观测到关机；检查进程和升级日志，未执行强制重启/重试"
+                 + ("（升级仍在进行）" if ongoing else "（需人工确认设备状态）"),
+                 level="warn", code="x_noshutdown", device=did,
+                 active=bool(ongoing), state=("升级进程或日志显示仍在进行" if ongoing
+                                               else "需人工确认设备状态"),
+                 diagnostic=diagnostic[:500])
     else:
         ctx.emit(f"[{did}] 已观测到关机（{int(time.time() - t_down)}s）",
                  code="x_down", device=did, elapsed=int(time.time() - t_down))

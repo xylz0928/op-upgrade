@@ -37,7 +37,7 @@ function evText(e) {
                     sha: e.sha || "", attempt: e.attempt ?? "",
                     url: e.url || "",
                     timeout: e.timeout ?? "", fw_size: e.fw_size ?? "", cfg: e.cfg ?? "",
-                    margin: e.margin ?? "",
+                    margin: e.margin ?? "", state: e.state || "",
                     sid: e.sid || "", src_id: e.src_id || "", channel: e.channel || "",
                     run_id: e.run_id ?? "", status: e.status || "", conclusion: e.conclusion || "" });
   }
