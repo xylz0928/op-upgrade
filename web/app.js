@@ -39,7 +39,8 @@ function evText(e) {
                     timeout: e.timeout ?? "", fw_size: e.fw_size ?? "", cfg: e.cfg ?? "",
                     margin: e.margin ?? "", state: e.state || "",
                     sid: e.sid || "", src_id: e.src_id || "", channel: e.channel || "",
-                    run_id: e.run_id ?? "", status: e.status || "", conclusion: e.conclusion || "" });
+                    run_id: e.run_id ?? "", status: e.status || "", conclusion: e.conclusion || "",
+                    max: e.max ?? "", delay: e.delay ?? "" });
   }
   return e.msg;
 }
@@ -797,11 +798,15 @@ async function renderFirmware() {
         });
         if (!ok) return;
         try {
-          await api(`/api/firmware/${encodeURIComponent(b.dataset.buildtrig)}/build/trigger`, {
+          const res = await api(`/api/firmware/${encodeURIComponent(b.dataset.buildtrig)}/build/trigger`, {
             method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ confirm: true }),
           });
-          toast("✓");
+          if (res && res.retrying) {
+            toast(t("fw.build_retrying", { delay: res.retry_after_s, max: res.attempts }));
+          } else {
+            toast("✓");
+          }
         } catch (e) { toast(t("err.load", { e: e.message })); }
       };
     });

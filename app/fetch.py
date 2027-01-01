@@ -13,11 +13,25 @@
 import fnmatch
 import os
 import re
+import threading
+import time
 
 import httpx
 
 CACHE_DIR_NAME = "cache"
 _UA = {"User-Agent": "git/2.40.0"}
+
+# 触发编译失败后的重试策略：每次等待 60 秒，最多重试 5 次（首次失败后共 6 次请求）
+DISPATCH_RETRY_DELAY = 60
+DISPATCH_RETRY_MAX = 5
+
+
+class BuildDispatchError(ValueError):
+    """GitHub 触发请求失败；retryable 表示该错误是否值得等待后重试。"""
+
+    def __init__(self, message: str, *, retryable: bool = False):
+        super().__init__(message)
+        self.retryable = retryable
 
 
 # --------------------------------------------------------------------------
@@ -290,27 +304,91 @@ def _cache_path(ctx, name: str) -> str:
 
 
 def dispatch_build(store, secrets, src_id: str, log=None) -> dict:
-    """手动与计划派发共用入口；监控记账失败不能引起重复派发。"""
-    from datetime import datetime
-    at = datetime.now().astimezone().isoformat(timespec="microseconds")
-    monitor = getattr(store, "cloud_monitor", None)
+    """手动与计划派发共用入口；监控记账失败不能引起重复派发。
 
-    def record(error=None, run_id=None):
-        if monitor is None:
-            return
-        try:
-            monitor.dispatched(src_id, at, error=error, run_id=run_id)
-        except Exception:
-            if log is not None:
-                log.log("warn", "build", "编译状态记账失败", code="cloud_record_error", src_id=src_id)
-
+    首次请求失败且属于可重试错误（网络异常、GitHub 5xx/403/429）时，
+    后台每 60 秒重试一次，最多 5 次；返回 retrying 标记，不阻塞调用方。
+    """
+    at = _iso_now()
     try:
         result = _dispatch(store, secrets, src_id, log)
     except (ValueError, httpx.HTTPError) as exc:
-        record(error=type(exc).__name__)
+        if _dispatch_retryable(exc) and DISPATCH_RETRY_MAX > 0:
+            _log(log, "warn", "build",
+                 f"触发编译失败: {exc}；{DISPATCH_RETRY_DELAY}s 后重试"
+                 f"（1/{DISPATCH_RETRY_MAX}）",
+                 code="build_retry_pending", src_id=src_id,
+                 attempt=1, max=DISPATCH_RETRY_MAX, delay=DISPATCH_RETRY_DELAY)
+            _start_retry(store, secrets, src_id, log)
+            return {"queued": False, "retrying": True,
+                    "retry_after_s": DISPATCH_RETRY_DELAY,
+                    "attempts": DISPATCH_RETRY_MAX, "error": str(exc)}
+        _record_dispatch(store, src_id, at, log, error=type(exc).__name__)
         raise
-    record(run_id=result.get("run_id"))
+    _record_dispatch(store, src_id, at, log, run_id=result.get("run_id"))
     return result
+
+
+def _iso_now() -> str:
+    from datetime import datetime
+    return datetime.now().astimezone().isoformat(timespec="microseconds")
+
+
+def _record_dispatch(store, src_id, at, log, *, error=None, run_id=None):
+    """云编译监控记账；记账失败绝不能引起重复派发。"""
+    monitor = getattr(store, "cloud_monitor", None)
+    if monitor is None:
+        return
+    try:
+        monitor.dispatched(src_id, at, error=error, run_id=run_id)
+    except Exception:
+        _log(log, "warn", "build", "编译状态记账失败",
+             code="cloud_record_error", src_id=src_id)
+
+
+def _dispatch_retryable(exc) -> bool:
+    if isinstance(exc, BuildDispatchError):
+        return exc.retryable
+    return isinstance(exc, httpx.HTTPError)
+
+
+def _log(log, level, source, msg, **fields):
+    if log is not None:
+        log.log(level, source, msg, **fields)
+
+
+def _start_retry(store, secrets, src_id, log):
+    threading.Thread(target=_retry_dispatch,
+                     args=(store, secrets, src_id, log),
+                     daemon=True, name=f"build-retry-{src_id}").start()
+
+
+def _retry_dispatch(store, secrets, src_id, log):
+    """首次派发失败后的后台重试：每 60s 一次，最多 DISPATCH_RETRY_MAX 次。"""
+    for attempt in range(1, DISPATCH_RETRY_MAX + 1):
+        time.sleep(DISPATCH_RETRY_DELAY)
+        at = _iso_now()
+        try:
+            result = _dispatch(store, secrets, src_id, log)
+        except Exception as exc:
+            if not _dispatch_retryable(exc) or attempt >= DISPATCH_RETRY_MAX:
+                _record_dispatch(store, src_id, at, log, error=type(exc).__name__)
+                _log(log, "error", "build",
+                     f"触发编译失败（重试 {attempt} 次后仍失败）: {exc}",
+                     code="build_retry_fail", src_id=src_id,
+                     attempt=attempt, max=DISPATCH_RETRY_MAX)
+                return
+            _log(log, "warn", "build",
+                 f"触发编译失败: {exc}；{DISPATCH_RETRY_DELAY}s 后重试"
+                 f"（{attempt + 1}/{DISPATCH_RETRY_MAX}）",
+                 code="build_retry_pending", src_id=src_id,
+                 attempt=attempt + 1, max=DISPATCH_RETRY_MAX, delay=DISPATCH_RETRY_DELAY)
+            continue
+        _record_dispatch(store, src_id, at, log, run_id=result.get("run_id"))
+        _log(log, "info", "build",
+             f"触发编译重试成功（第 {attempt} 次）: {src_id}",
+             code="build_retry_ok", src_id=src_id, attempt=attempt)
+        return
 
 
 def _dispatch(store, secrets, src_id: str, log=None) -> dict:
@@ -339,7 +417,9 @@ def _dispatch(store, secrets, src_id: str, log=None) -> dict:
                             "Accept": "application/vnd.github+json"},
                    timeout=30)
     if r.status_code not in (200, 201, 204):
-        raise ValueError(f"GitHub HTTP {r.status_code}: {r.text[:200]}")
+        raise BuildDispatchError(
+            f"GitHub HTTP {r.status_code}: {r.text[:200]}",
+            retryable=r.status_code >= 500 or r.status_code in (403, 429))
     if baseline:
         b["last_seen_fingerprint"] = baseline
     from datetime import datetime

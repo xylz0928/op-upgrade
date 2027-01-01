@@ -861,7 +861,7 @@ async def api_build_trigger(request: Request) -> JSONResponse:
         event_log.log("error", "build", f"触发编译失败: {e}",
                       code="build_trigger_fail", src_id=src_id)
         return _err(str(e), 502 if "GitHub" in str(e) else 400, key="err_exc", p={"e": str(e)})
-    return JSONResponse(res)
+    return JSONResponse(res, status_code=202 if res.get("retrying") else 200)
 
 
 async def api_build_status(request: Request) -> JSONResponse:
